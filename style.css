@@ -391,3 +391,7 @@ html:not(.is-3d) .screen, html:not(.is-3d) .proof{
 .proof-shot::after{ content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 30px 6px rgba(0,0,0,0.6); }
 .is-3d .about-facts{ border: 0; background: radial-gradient(130% 120% at 30% 0%, rgba(18,22,26,0.88), rgba(9,11,13,0.55) 70%, rgba(9,11,13,0)); backdrop-filter: none; }
 .about-facts div{ border-top-color: rgba(255,255,255,0.05); }
+
+/* ---------- focus by section: everything in the sections ahead is blurred ---------- */
+.is-3d .obj{ transition: filter .5s ease; }
+.is-3d:not(.lite) .obj.ahead{ filter: blur(9px); }

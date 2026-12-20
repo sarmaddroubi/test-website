@@ -1,7 +1,7 @@
 /* sarmad.visuals: one camera, one continuous room of screens.
    Scroll drives the camera's depth. Nav jumps land instantly in the exact
-   state hand-scrolling would reach. Rack focus: the lens holds one focal
-   plane; hovering a screen pulls focus to it. */
+   state hand-scrolling would reach. Focus works by section: the section you
+   are in is sharp, the ones ahead are blurred until you leave for them. */
 (function () {
   'use strict';
   var root = document.documentElement;
@@ -65,11 +65,12 @@
   var navLinks = document.querySelectorAll('.bar-links a');
   var fine = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
-  var BLUR_ROLES = { proof: 1, ring: 1, feature: 1, pair: 1, wall: 1 };
+  var SCREEN_ROLES = { ring: 1, feature: 1, pair: 1, wall: 1 };
+  var SECTIONS = ['numbers', 'results', 'shortform', 'longform', 'saas', 'about', 'contact'];
   var TEXT_ROLES = { copy: 1, about: 1, facts: 1, finale: 1, stat: 1 };
   var objs = Array.prototype.map.call(document.querySelectorAll('.obj'), function (el) {
     return { el: el, role: el.dataset.role, sec: el.closest('.scene').id, x: 0, y: 0, d: 0, ry: 0,
-             op: -1, blur: -1, off: null, tf: '' };
+             op: -1, ahead: false, off: null, tf: '' };
   });
   objs.forEach(function (o) { o.el.style.transformOrigin = '0 0'; });
 
@@ -272,7 +273,6 @@
   /* ---------- state ---------- */
   var sCur = 0, sTarget = 0, lastT = performance.now();
   var mx = 0, my = 0, mxC = 0, myC = 0;
-  var focusTarget = 0, focusCur = 0, hovered = null;
   var dirty = true;
 
   function jumpTo(y) {
@@ -312,13 +312,7 @@
     return heroLen + sg.s0 + Math.max(0, Math.min(1, u)) * sg.len;
   }
 
-  // rack focus: hovering a screen pulls focus to its depth
   if (fine) {
-    objs.forEach(function (o) {
-      if (!BLUR_ROLES[o.role]) return;
-      o.el.addEventListener('pointerenter', function () { hovered = o; dirty = true; });
-      o.el.addEventListener('pointerleave', function () { if (hovered === o) hovered = null; dirty = true; });
-    });
     window.addEventListener('pointermove', function (e) {
       if (lite) return;
       mx = e.clientX / W - 0.5; my = e.clientY / H - 0.5; dirty = true;
@@ -334,6 +328,18 @@
       _ringSeg = -1; layout();
       jumpTo(frac * (heroLen + totalS));
     }, 120);
+  });
+
+  // a press on a video counts even if it glides out from under the pointer before release
+  var pressed = null;
+  stage.addEventListener('pointerdown', function (e) {
+    var a = e.target.closest('[data-yt-id]');
+    pressed = a ? { a: a, x: e.clientX, y: e.clientY } : null;
+  });
+  stage.addEventListener('click', function (e) {
+    var p = pressed; pressed = null;
+    if (!p || e.target.closest('a') || Math.abs(e.clientX - p.x) + Math.abs(e.clientY - p.y) > 12) return;
+    openVideo(p.a.dataset.ytId, p.a.dataset.aspect === 'short');
   });
 
   /* ---------- helpers ---------- */
@@ -398,11 +404,10 @@
     backdrop.style.transform = 'translate3d(' + (-mxC * 10).toFixed(2) + 'px,' + (-myC * 6).toFixed(2) + 'px,0) scale(' + (1 + clamp(c / 60000, 0, 0.35)).toFixed(4) + ')';
     backdrop.style.opacity = worldIn.toFixed(3);
 
-    /* focus: the lens rests on the plane at scale 1; a hovered screen pulls it */
-    focusTarget = hovered ? hovered.d - c : 0;
-    focusCur += (focusTarget - focusCur) * 0.14;
-    if (Math.abs(focusTarget - focusCur) > 0.5) dirty = true;
-    vfFocus.textContent = ((focusCur + P) / 420).toFixed(1) + ' m';
+    /* focus by section: the next one turns sharp as soon as the camera sets off
+       for it (the travel segment right before its heading) */
+    var sharp = 0, near = Infinity;
+    for (var q = 1; q < SECTIONS.length; q++) if (cam.seg >= sceneStart[SECTIONS[q]] - 1) sharp = q;
 
     for (var i = 0; i < objs.length; i++) {
       var o = objs[i], rel = o.d - c;
@@ -420,16 +425,17 @@
       op = Math.round(op * 50) / 50;
       if (op !== o.op) { o.op = op; o.el.style.opacity = op; }
       if (o.role === 'stat' && !o.counted && op > 0.08) { o.counted = true; countUp(o.el.querySelector('.count')); }
-      var pe = rel > -40 && op > 0.55;
+      var ahead = SECTIONS.indexOf(o.sec) > sharp;
+      if (ahead !== o.ahead) { o.ahead = ahead; o.el.classList.toggle('ahead', ahead); }
+      if (!ahead && rel > -40 && rel < near) near = rel;
+      // a video is clickable whenever it is clearly visible, also while it passes the
+      // camera; faded or still-blurred ones and plain text never catch the click
+      var pe = !ahead && op > 0.55 && (!!SCREEN_ROLES[o.role] || o.role === 'finale');
       if (pe !== o.pe) { o.pe = pe; o.el.style.pointerEvents = pe ? '' : 'none'; }
       var tf = 'translate3d(' + o.x.toFixed(1) + 'px,' + o.y.toFixed(1) + 'px,' + (-rel).toFixed(1) + 'px) rotateY(' + o.ry.toFixed(2) + 'deg) translate(-50%,-50%)';
       if (tf !== o.tf) { o.tf = tf; o.el.style.transform = tf; }
-      if (fine && !lite && BLUR_ROLES[o.role]) {
-        var b = op < 0.35 ? 0 : clamp((Math.abs(rel - focusCur) - 240) / 340, 0, 4);
-        b = Math.round(b);
-        if (b !== o.blur) { o.blur = b; o.el.style.filter = b ? 'blur(' + b + 'px)' : ''; }
-      }
     }
+    if (near < Infinity) vfFocus.textContent = ((near + P) / 420).toFixed(1) + ' m';
 
     /* viewfinder readouts + current scene */
     var prog = (heroLen + totalS) ? s / (heroLen + totalS) : 0;
@@ -468,7 +474,6 @@
   }
   function goLite() {
     lite = true; root.classList.add('lite');
-    objs.forEach(function (o) { if (o.blur) { o.blur = 0; o.el.style.filter = ''; } });
     mx = my = 0; dirty = true;
   }
   if (/[?&]lite\b/.test(location.search)) goLite();
